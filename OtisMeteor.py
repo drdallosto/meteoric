@@ -7,7 +7,7 @@ import math
 # -------------------
 WIDTH, HEIGHT = 800, 600
 
-SOUND_SPEED = 0.34
+SOUND_SPEED = 0.34  # km/s
 PIXELS_PER_KM = WIDTH / 500.0
 ZOOM = 1.0
 
@@ -39,7 +39,7 @@ def to_screen(pos):
     return center + pos * PIXELS_PER_KM * ZOOM
 
 # -------------------
-# CREATE METEOR
+# CREATE METEOR (IGNITION PULSE INCLUDED)
 # -------------------
 def create_meteor(pos, direction):
     return {
@@ -47,30 +47,38 @@ def create_meteor(pos, direction):
         "pos": pos.copy(),
         "dir": direction.copy(),
         "launch_time": time,
-        "history": []
+        "history": [],
+        "pulses": [(time, pos.copy())]  # ignition emission
     }
 
 # -------------------
-# 🔴 RED SHOCK (FIXED)
+# PULSE
+# -------------------
+def add_pulse(m):
+    m["pulses"].append((time, m["pos"].copy()))
+
+# -------------------
+# 🔴 RED SHOCK WAVES
 # -------------------
 def draw_blast(m):
-    dt = time - m["launch_time"]
-    if dt < 0:
-        return
+    for t0, p0 in m["pulses"]:
+        dt = time - t0
+        if dt < 0:
+            continue
 
-    R_km = SOUND_SPEED * dt
-    R_px = int(R_km * PIXELS_PER_KM * ZOOM)
+        R_km = SOUND_SPEED * dt
+        R_px = int(R_km * PIXELS_PER_KM * ZOOM)
 
-    pygame.draw.circle(
-        screen,
-        (255, 80, 80),
-        to_screen(m["origin"]).astype(int),
-        R_px,
-        2
-    )
+        pygame.draw.circle(
+            screen,
+            (255, 80, 80),
+            to_screen(p0).astype(int),
+            R_px,
+            2
+        )
 
 # -------------------
-# ⚪ WHITE MACH ENVELOPE
+# ⚪ MACH ENVELOPE
 # -------------------
 def draw_envelope(m):
     history = m["history"]
@@ -83,10 +91,10 @@ def draw_envelope(m):
     pts = []
 
     for ang in angles:
+        ax, ay = math.cos(ang), math.sin(ang)
+
         best = None
         best_proj = -1e9
-
-        ax, ay = math.cos(ang), math.sin(ang)
 
         for t_emit, pos in history:
             dt = time - t_emit
@@ -122,18 +130,20 @@ def draw_envelope(m):
 def update(dt):
     global time
 
-    if not paused:
-        time += dt
+    if paused:
+        return
 
-        for m in meteors:
-            m["pos"] += m["dir"] * meteor_speed * dt
-            m["history"].append((time, m["pos"].copy()))
+    time += dt
 
-            if len(m["history"]) > 1200:
-                m["history"].pop(0)
+    for m in meteors:
+        m["pos"] += m["dir"] * meteor_speed * dt
+        m["history"].append((time, m["pos"].copy()))
+
+        if len(m["history"]) > 1200:
+            m["history"].pop(0)
 
 # -------------------
-# RESET (FIXED PROPERLY)
+# RESET SIMULATION (KEEP OBJECTS, RESET TIME + WAVES)
 # -------------------
 def reset_simulation():
     global time
@@ -142,13 +152,10 @@ def reset_simulation():
     for m in meteors:
         m["pos"] = m["origin"].copy()
         m["history"] = []
-
-        # CRITICAL FIX:
-        # reset launch_time so red waves restart correctly
-        m["launch_time"] = 0.0
+        m["pulses"] = [(0.0, m["origin"].copy())]
 
 # -------------------
-# CLEAR ALL
+# CLEAR ALL OBJECTS
 # -------------------
 def clear_all():
     global meteors, pending_source
@@ -161,16 +168,10 @@ def clear_all():
 def draw():
     screen.fill((0, 0, 0))
 
-    # red waves FIRST
     for m in meteors:
         draw_blast(m)
-
-    # white Mach envelope
-    for m in meteors:
         draw_envelope(m)
 
-    # meteors
-    for m in meteors:
         pygame.draw.circle(
             screen,
             (255, 255, 255),
@@ -181,11 +182,12 @@ def draw():
     mach = meteor_speed / SOUND_SPEED
 
     lines = [
-        "LEFT CLICK = source",
-        "RIGHT CLICK = direction",
-        "SPACE = pause/resume",
-        "ENTER = reset physics",
-        "BACKSPACE = clear all",
+        "LCLICK = launch",
+        "RCLICK = direction",
+        "P = pulse",
+        "SPACE = pause",
+        "ENTER = reset",
+        "BACKSPACE = clear",
         "UP/DOWN = speed",
         f"Mach = {mach:.2f}"
     ]
@@ -206,6 +208,9 @@ while True:
             pygame.quit()
             raise SystemExit
 
+        # -------------------
+        # MOUSE
+        # -------------------
         if event.type == pygame.MOUSEBUTTONDOWN:
             if event.button == 1:
                 pending_source = to_world(event.pos)
@@ -222,6 +227,9 @@ while True:
 
                 pending_source = None
 
+        # -------------------
+        # KEY CONTROLS (RESTORED)
+        # -------------------
         if event.type == pygame.KEYDOWN:
 
             if event.key == pygame.K_SPACE:
@@ -232,6 +240,10 @@ while True:
 
             elif event.key == pygame.K_BACKSPACE:
                 clear_all()
+
+            elif event.key == pygame.K_p:
+                for m in meteors:
+                    add_pulse(m)
 
             elif event.key == pygame.K_UP:
                 meteor_speed *= 1.1
